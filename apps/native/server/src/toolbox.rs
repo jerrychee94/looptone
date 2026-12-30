@@ -301,7 +301,7 @@ mod tests {
     ) -> Json<Value> {
         let github = lock(&github);
         let tool = if repo == "deno" { &DENO } else { &YT_DLP };
-        let sha256 = format!("{:x}", Sha256::digest(file(&github, tool)));
+        let sha256 = crate::fetch::hex(&Sha256::digest(file(&github, tool)));
         Json(json!({
             "tag_name": if repo == "deno" { github.deno } else { github.yt_dlp },
             "assets": [

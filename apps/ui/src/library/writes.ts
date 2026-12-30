@@ -1,6 +1,5 @@
 export type Settled<T> =
-  | { ok: true; value: T; last: boolean }
-  | { ok: false; error: unknown; last: boolean };
+  { ok: true; value: T; last: boolean } | { ok: false; error: unknown; last: boolean };
 
 export type Writes = ReturnType<typeof createWrites>;
 

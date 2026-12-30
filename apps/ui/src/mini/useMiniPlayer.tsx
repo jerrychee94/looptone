@@ -5,16 +5,6 @@ import { obey, usePlayback } from "../player/playback";
 import type { Notify, Player } from "../player/usePlayer";
 import { MiniPlayer } from "./MiniPlayer";
 
-// Not in TypeScript's DOM types yet.
-declare global {
-  interface Window {
-    /** Chromium's Document Picture-in-Picture: a small always-on-top window the page draws into. */
-    documentPictureInPicture?: {
-      requestWindow: (options?: { width?: number; height?: number }) => Promise<Window>;
-    };
-  }
-}
-
 /** What the player bar's mini player button needs. */
 export type MiniPlayerControl = {
   /** A picture-in-picture mini player is open. The desktop app's window does not report it. */
@@ -48,6 +38,7 @@ export function useMiniPlayer(notify: Notify): {
       pip.close();
       return;
     }
+    // Only Chromium has it, whatever TypeScript's types say.
     window.documentPictureInPicture?.requestWindow(PIP_SIZE).then(
       (opened) => {
         opened.document.title = "Looptone";

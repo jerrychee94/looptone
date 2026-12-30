@@ -27,27 +27,30 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-lofty = "0.22"
+lofty = "0.26"
 percent-encoding = "2"
-# Its own list of trusted certificates, so that it works the same on every system, Android included.
-reqwest = { version = "0.12", default-features = false, features = ["gzip", "http2", "json", "rustls-tls-webpki-roots", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "json", "query", "rustls-no-provider", "stream"] }
 # SQLite itself is built in.
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
+# With webpki-roots, its own list of trusted certificates, so that it works the same on every system,
+# Android included.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io"] }
 unicode-normalization = "0.1"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+webpki-roots = "1"
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_System_JobObjects",

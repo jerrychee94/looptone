@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 
 use crate::db::{now_ms, Db};
 use crate::error::{Error, Result};
+use crate::fetch::hex;
 use crate::files::extension;
 use crate::jobs::lock;
 use crate::library::{all, first, list_songs, put_setting, save_track, setting};
@@ -49,7 +50,7 @@ fn path_key(path: &Path) -> String {
 }
 
 fn hash16(text: &str) -> String {
-    Sha256::digest(text)[..8].iter().map(|byte| format!("{byte:02x}")).collect()
+    hex(&Sha256::digest(text)[..8])
 }
 
 fn local_id(path: &Path) -> TrackId {
@@ -150,7 +151,7 @@ fn read_song(path: &Path, id: TrackId, modified_at: i64) -> Track {
         file.iter().flat_map(|f| f.primary_tag().into_iter().chain(f.tags())).collect();
     let texts = |key: ItemKey| -> Vec<String> {
         let texts_of = |tag: &&Tag| {
-            let texts = tag.get_strings(&key).map(str::trim).filter(|text| !text.is_empty());
+            let texts = tag.get_strings(key).map(str::trim).filter(|text| !text.is_empty());
             texts.map(str::to_owned).collect()
         };
         tags.iter().map(texts_of).find(|texts: &Vec<_>| !texts.is_empty()).unwrap_or_default()

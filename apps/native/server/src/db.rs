@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
+use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::{Error, Result};
@@ -291,8 +291,8 @@ fn migrate(conn: &mut Connection) -> Result<()> {
 }
 
 impl ToSql for TrackId {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(self.as_str().into())
+    fn to_sql(&self, a: Assign<'_>) -> rusqlite::Result<()> {
+        self.as_str().to_sql(a)
     }
 }
 
@@ -303,8 +303,8 @@ impl FromSql for TrackId {
 }
 
 impl ToSql for TrackKind {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(self.as_str().into())
+    fn to_sql(&self, a: Assign<'_>) -> rusqlite::Result<()> {
+        self.as_str().to_sql(a)
     }
 }
 

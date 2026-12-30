@@ -9,6 +9,11 @@ use tokio::io::AsyncWriteExt;
 
 use crate::error::{Error, Result};
 
+/// Bytes as lowercase hex, the way fingerprints are written.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// Download the file at `url` from GitHub into `into`. It is only good when this gives no error:
 /// the file's fingerprint must be `sha256`. `what` names it for the user, and `on_percent` hears
 /// how far it is.
@@ -39,7 +44,7 @@ pub async fn fetch(
         }
     }
     file.flush().await?;
-    if format!("{:x}", hash.finalize()) != sha256 {
+    if hex(&hash.finalize()) != sha256 {
         let wrong =
             format!("The downloaded {what} isn't the expected file, so it was thrown away.");
         return Err(Error::failed(wrong));
