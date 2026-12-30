@@ -1,9 +1,10 @@
 //! Asking YouTube: the API its own pages and apps use ("InnerTube"). No account and no key.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use reqwest::Client;
+use rustls::{ClientConfig, RootCertStore};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -95,7 +96,19 @@ pub struct Youtube {
 /// A client for every request the server makes. No limit on a whole answer: a song's sound takes as
 /// long as the song plays. One that stops coming for half a minute is given up.
 pub fn http_client() -> Result<Client> {
+    // rustls would rather have aws-lc-rs, which needs more build tools on Windows and for Android.
+    #[allow(deprecated)]
+    let ring = Arc::new(rustls::crypto::ring::default_provider());
+    let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    let mut tls = ClientConfig::builder_with_provider(ring)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| Error::failed(e.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    // reqwest leaves a ready-made setup as it is, so HTTP/2 has to be offered here.
+    tls.alpn_protocols = vec!["h2".into(), "http/1.1".into()];
     let client = Client::builder()
+        .tls_backend_preconfigured(tls)
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(30));
     Ok(client.build()?)

@@ -50,8 +50,7 @@ export type Notify = (text: string, tone?: "info" | "error", action?: ToastActio
 
 /** Where a radio starts: a song plays first; an artist or a list of songs leads to similar songs. */
 export type RadioSource =
-  | { from: "song"; track: Track }
-  | { from: RadioFrom; id: string; name: string };
+  { from: "song"; track: Track } | { from: RadioFrom; id: string; name: string };
 
 const SERVER_DOWN = "Check that the Looptone server is running.";
 

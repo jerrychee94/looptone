@@ -1,17 +1,19 @@
 //! The server put together: its parts, and what each address answers.
 
+use std::net::IpAddr;
 use std::path::{Path as FilePath, PathBuf};
 use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::header::{
-    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE,
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HOST, ORIGIN, RANGE,
 };
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{middleware, Json, Router};
+use axum::{Json, Router};
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -190,12 +192,42 @@ pub fn router(app: Shared, ui: PathBuf, token: Option<String>) -> Router {
         .with_state(app)
         .fallback(move |method, uri| page(ui, method, uri))
         .layer(DefaultBodyLimit::max(MAX_BODY));
-    match token {
+    let has_token = token.is_some();
+    let router = match token {
         Some(token) => {
             router.layer(middleware::from_fn_with_state(Arc::from(token), token::require))
         }
         None => router,
+    };
+    router.layer(middleware::from_fn_with_state(has_token, own_page))
+}
+
+/// The name in a Host or an Origin header, without the scheme and the port.
+fn name_in(headers: &HeaderMap, header: HeaderName) -> Option<String> {
+    let uri: Uri = headers.get(header)?.to_str().ok()?.parse().ok()?;
+    uri.host().map(str::to_ascii_lowercase)
+}
+
+fn is_this_computer(name: &str) -> bool {
+    let address = name.trim_start_matches('[').trim_end_matches(']');
+    name == "localhost" || address.parse().is_ok_and(|ip: IpAddr| ip.is_loopback())
+}
+
+/// Refuse what another website's page sends. Its Origin gives it away, or its Host when it points
+/// its own name at this computer. A server with a key may go by any name, as in Docker: a page under
+/// another name doesn't have the key. The port isn't compared, since Vite serves the page from its own.
+async fn own_page(State(has_token): State<bool>, request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    let host = name_in(headers, HOST);
+    let own_host = host.as_deref().is_some_and(|host| has_token || is_this_computer(host));
+    let origin = name_in(headers, ORIGIN);
+    let own_origin = !headers.contains_key(ORIGIN)
+        || origin.as_deref().is_some_and(is_this_computer)
+        || (has_token && origin == host);
+    if own_host && own_origin {
+        return next.run(request).await;
     }
+    (StatusCode::FORBIDDEN, "This Looptone server only answers its own page.").into_response()
 }
 
 /// The JSON in a body, or null when it holds none.
@@ -514,6 +546,7 @@ mod tests {
     use super::*;
     use crate::testing::{app, id, page, read, song, until};
     use serde_json::json;
+    use tower::ServiceExt;
 
     #[tokio::test]
     async fn search_gives_songs_and_artists() {
@@ -687,5 +720,46 @@ mod tests {
         let missing = json!({ "all": missing, "lead": missing });
         assert_eq!(s.ok(Method::DELETE, "/api/karaoke/songs", Value::Null).await, missing);
         assert_eq!(s.ok(Method::DELETE, "/api/karaoke/all/model", Value::Null).await, missing);
+    }
+
+    #[tokio::test]
+    async fn only_its_own_page_gets_an_answer() {
+        let s = app().await;
+        for (host, origin, want) in [
+            ("127.0.0.1:4517", None, 201),
+            ("127.0.0.1:4517", Some("http://127.0.0.1:4517"), 201),
+            ("127.0.0.1:4517", Some("http://localhost:5173"), 201),
+            ("[::1]:4517", Some("http://[::1]:4517"), 201),
+            ("LOCALHOST:4517", None, 201),
+            ("127.0.0.1:4517", Some("https://evil.test"), 403),
+            ("127.0.0.1:4517", Some("https://127.0.0.1.evil.test"), 403),
+            ("127.0.0.1:4517", Some("null"), 403),
+            ("evil.test:4517", None, 403),
+            ("evil.test:4517", Some("http://evil.test:4517"), 403),
+            ("", None, 403),
+        ] {
+            let mut headers = vec![("host", host)];
+            headers.extend(origin.map(|origin| ("origin", origin)));
+            let answer = s.send(Method::POST, "/api/playlists", &headers, r#"{"name":"Mock"}"#);
+            assert_eq!(answer.await.status(), want, "{host} {origin:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_with_a_key_goes_by_any_name_but_answers_no_other_site() {
+        let s = app().await;
+        let router = router(s.app.clone(), s.folder.path("ui"), Some("mock-key".into()));
+        for (origin, cookie, want) in [
+            ("https://looptone.test", "looptone_token=mock-key", 200),
+            ("https://evil.test", "looptone_token=mock-key", 403),
+            ("https://looptone.test", "", 403),
+        ] {
+            let request = Request::get("/api/about")
+                .header(HOST, "looptone.test")
+                .header(ORIGIN, origin)
+                .header("cookie", cookie);
+            let answer = router.clone().oneshot(request.body(Body::empty()).unwrap()).await;
+            assert_eq!(answer.unwrap().status(), want, "{origin} {cookie}");
+        }
     }
 }
