@@ -1,0 +1,51 @@
+# Weekly update pull requests, one for each kind of package. The cooldown waits a week after a
+# release, so a hijacked one has time to be found and pulled first. Security updates don't use this
+# file, since it targets develop: GitHub makes those for the default branch, when turned on.
+version: 2
+updates:
+  # pnpm. The one lockfile at the root covers every workspace package.
+  - package-ecosystem: npm
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+    groups:
+      npm:
+        patterns: ["*"]
+    ignore:
+      # Stays on the oldest Node that Looptone supports ("engines" in package.json).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  # The app has the server inside it, so both are updated together.
+  - package-ecosystem: cargo
+    directories:
+      - /apps/native/server
+      - /apps/native/src-tauri
+    target-branch: develop
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+    groups:
+      cargo:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+    groups:
+      actions:
+        patterns: ["*"]
