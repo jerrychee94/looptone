@@ -13,8 +13,8 @@ use crate::error::Result;
 use crate::ladder::swap_query;
 use crate::library::{all, list_songs, playlist, track};
 use crate::rank::{
-    build_taste, offers, play_signal, rank, soften_runs, Candidate, RankOptions, Signal,
-    SignalKind, Taste,
+    artist_key, build_taste, offers, play_signal, rank, soften_runs, Candidate, RankOptions,
+    Signal, SignalKind, Taste,
 };
 use crate::song_order::SongList;
 use crate::taste::Taste as Picks;
@@ -185,6 +185,31 @@ impl Recommender {
         self.radio_from(self.db.read(|c| list_songs(c, list))?).await
     }
 
+    /// Home's "For you": what YouTube Music plays after the songs the owner likes best, one song an
+    /// artist. Empty until the owner likes or finishes a song.
+    pub async fn for_you(&self) -> Result<Vec<Suggestion>> {
+        let now = now_ms();
+        let taste = self.listening(now)?;
+        let mut liked: Vec<_> = taste.tracks.iter().filter(|(_, score)| **score > 0.0).collect();
+        liked.sort_by(|a, b| b.1.total_cmp(a.1).then_with(|| a.0.as_str().cmp(b.0.as_str())));
+        let seeds = self.db.read(|c| {
+            let mut artists = HashSet::new();
+            let mut seeds = Vec::new();
+            // The owner's own files stay out: their names are not sent to YouTube unasked.
+            for (id, _) in liked.iter().filter(|(id, _)| !id.is_local()) {
+                if seeds.len() == LIST_SEEDS {
+                    break;
+                }
+                let Some(song) = track(c, id)? else { continue };
+                if artists.insert(song.artists.first().map(|a| artist_key(&a.name))) {
+                    seeds.push(song);
+                }
+            }
+            Ok(seeds)
+        })?;
+        self.mix(&seeds, &taste, now).await
+    }
+
     /// Starts from the songs in a list that the owner likes best.
     async fn radio_from(&self, songs: Vec<SavedTrack>) -> Result<Vec<Suggestion>> {
         let now = now_ms();
@@ -195,6 +220,11 @@ impl Recommender {
         let score = |song: &Track| taste.tracks.get(&song.id).copied().unwrap_or(0.0);
         seeds.sort_by(|a, b| score(b).total_cmp(&score(a)));
         seeds.truncate(LIST_SEEDS);
+        self.mix(&seeds, &taste, now).await
+    }
+
+    /// What follows each of these songs, ranked together.
+    async fn mix(&self, seeds: &[Track], taste: &Taste, now: i64) -> Result<Vec<Suggestion>> {
         let answers = join_all(seeds.iter().map(|seed| self.up_next(seed, 1.0))).await;
         // One song without an answer doesn't matter. When none has one, we are most likely offline.
         let (songs, failed): (Vec<_>, Vec<_>) = answers.into_iter().partition(Result::is_ok);
@@ -202,7 +232,7 @@ impl Recommender {
             return Err(e);
         }
         let songs = songs.into_iter().flatten().flatten().collect();
-        Ok(rank(&taste, songs, &RankOptions { now, limit: RADIO_SIZE, per_artist: 2 }))
+        Ok(rank(taste, songs, &RankOptions { now, limit: RADIO_SIZE, per_artist: 2 }))
     }
 }
 
@@ -295,6 +325,31 @@ mod tests {
         played(&recommender, &song(2, "B"), 4, 200_000, true);
         let found = recommender.suggestions(&id(1).video().unwrap()).await.unwrap();
         assert_eq!(ids(&found), [id(10), id(11)]);
+    }
+
+    #[tokio::test]
+    async fn for_you_follows_the_best_liked_songs_one_an_artist() {
+        let (recommender, youtube) = setup().await;
+        assert_eq!(recommender.for_you().await.unwrap(), []);
+        next(&youtube, &song(1, "A"), &[song(10, "X")]);
+        next(&youtube, &song(2, "A"), &[song(11, "Wrong")]);
+        next(&youtube, &song(3, "B"), &[song(12, "Y")]);
+        next(&youtube, &song(4, "C"), &[song(13, "Wrong")]);
+        let file = Track { id: TrackId::local("0123456789abcdef"), ..song(5, "D") };
+        recommender
+            .db
+            .write(|c| {
+                like(c, &file, None)?;
+                like(c, &song(1, "A"), None)?;
+                dislike(c, &song(4, "C"), now_ms())
+            })
+            .unwrap();
+        // Liked a little less than song 1, by the same artist.
+        played(&recommender, &song(2, "A"), 60, 200_000, true);
+        played(&recommender, &song(3, "B"), 90, 200_000, true);
+        let found = recommender.for_you().await.unwrap();
+        assert_eq!(ids(&found), [id(10), id(12)]);
+        assert_eq!(found[0].why, "Fans of A play this");
     }
 
     #[test]
