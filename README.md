@@ -28,6 +28,21 @@
 - **Stats**: a heatmap of every day you listened, your streak, top songs and artists, when you
   listen, and liked songs you haven't played in a while.
 
+## This fork
+
+This is [jerrychee94](https://github.com/jerrychee94)'s fork of
+[eren1106/looptone](https://github.com/eren1106/looptone). It adds:
+
+- **"For you" on Home**: songs picked from what you like and play. See
+  [Suggestions](#suggestions).
+- **Autoplay that learns from more**: how much of a song you heard, songs you skip again and again,
+  and what you played just before.
+- **[Docker](#in-docker)**: run it without giving it access to your files.
+- **Requests from other websites are refused**, so a page you visit can't use your library.
+
+The Windows and Mac apps still look for updates in the original project, so an app built from this
+fork can replace itself with the original. Use the browser or Docker version to keep these changes.
+
 ## Screenshots
 
 <p align="center">
@@ -67,7 +82,8 @@ pnpm -C apps/ui build
 pnpm -C apps/native/server start
 ```
 
-The first start builds the server, which takes a few minutes. Then open <http://127.0.0.1:4517>. The server only listens on your own computer. It refuses requests from other websites.
+The first start builds the server, which takes a few minutes. Then open <http://127.0.0.1:4517>. The server only listens
+on your own computer, and refuses requests from other websites.
 
 ### In Docker
 
@@ -155,6 +171,21 @@ Looptone streams with **progressive download over HTTP range requests**, like an
 
 Downloads use the same address, and are saved exactly as YouTube serves them, with no re-encoding.
 They and your own music play from disk and never touch YouTube.
+
+### Suggestions
+
+YouTube Music says what goes well with a song. The server then puts those songs in order by your
+own listening. Your history stays on your device: YouTube only sees which songs are looked up.
+
+- **"For you"** starts from the four songs you like best, one song an artist. It shows once you have
+  liked or finished a song.
+- **Autoplay** starts from the song that is playing. Songs you finished in the last two hours only
+  move its suggestions up, so it stays on the kind of music you are playing now.
+- **What counts for a song**: liking it, finishing it, or hearing more than half of it.
+- **What counts against it**: skipping it in the first 30 seconds. Two skips within a month leave it
+  out. Three or more quick skips in a row count for less: the mood was wrong, not the songs.
+- **"Not for me"** leaves a song out. Two songs from one artist leave out the artist.
+- What you did last month counts half as much as today.
 
 ### Karaoke
 
