@@ -354,6 +354,9 @@ impl Setup {
         body: &str,
     ) -> Response {
         let mut request = Request::builder().method(method).uri(path);
+        if !headers.iter().any(|(name, _)| *name == "host") {
+            request = request.header("host", "127.0.0.1:4517");
+        }
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
