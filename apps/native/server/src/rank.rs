@@ -7,13 +7,16 @@ use crate::types::{Named, Suggestion, Track, TrackId};
 
 /// One thing the owner did with a song. `Import` is a song that came in with an imported playlist:
 /// a weak like. `Dislike` is "Not for me".
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SignalKind {
     Like,
     Import,
     Ended,
-    Play,
+    /// Stopped partway, after this share of the song: 0 to 1.
+    Play(f64),
     Skip,
+    /// One of several skips in a row. The mood was wrong, more than the song.
+    RunSkip,
     Dislike,
 }
 
@@ -22,8 +25,10 @@ impl SignalKind {
         match self {
             SignalKind::Like => 3.0,
             SignalKind::Import | SignalKind::Ended => 1.0,
-            SignalKind::Play => 0.0,
-            SignalKind::Skip => -2.0,
+            // Nothing up to half of the song, then more the closer it came to the end.
+            SignalKind::Play(share) => (share * 2.0 - 1.0).clamp(0.0, 1.0),
+            SignalKind::Skip => -1.0,
+            SignalKind::RunSkip => -0.25,
             SignalKind::Dislike => -5.0,
         }
     }
@@ -43,14 +48,34 @@ const HALF_LIFE_MS: f64 = 30.0 * DAY_MS as f64;
 pub const SKIP_MS: i64 = 30_000;
 /// This many "Not for me" songs from one artist, and the artist is no longer suggested.
 const BLOCK_AFTER_DISLIKES: usize = 2;
-/// A song whose own score is at or below this is not suggested: a skip in the last 30 days.
+/// A song whose own score is at or below this is not suggested: two skips in the last 30 days.
 const UNWANTED_SCORE: f64 = -1.0;
+/// This many skips one after another are a run.
+const SKIP_RUN: usize = 3;
+/// Skips further apart than this don't belong to one run.
+const RUN_GAP_MS: i64 = 10 * 60 * 1000;
 
-pub fn play_signal(ms_listened: i64, ended: bool) -> SignalKind {
+pub fn play_signal(ms_listened: i64, ended: bool, duration_ms: i64) -> SignalKind {
     match (ended, ms_listened < SKIP_MS) {
         (true, _) => SignalKind::Ended,
         (false, true) => SignalKind::Skip,
-        (false, false) => SignalKind::Play,
+        // A song of unknown length says nothing.
+        (false, false) if duration_ms <= 0 => SignalKind::Play(0.0),
+        (false, false) => {
+            SignalKind::Play((ms_listened as f64 / duration_ms as f64).clamp(0.0, 1.0))
+        }
+    }
+}
+
+/// Turn each skip that is part of a run into a `RunSkip`. `plays` are in the order they were played.
+pub fn soften_runs(plays: &mut [(TrackId, i64, SignalKind)]) {
+    let one_run = |a: &(TrackId, i64, SignalKind), b: &(TrackId, i64, SignalKind)| {
+        a.2 == SignalKind::Skip && b.2 == SignalKind::Skip && b.1 - a.1 <= RUN_GAP_MS
+    };
+    for run in plays.chunk_by_mut(one_run).filter(|run| run.len() >= SKIP_RUN) {
+        for (_, _, kind) in run {
+            *kind = SignalKind::RunSkip;
+        }
     }
 }
 
@@ -90,7 +115,7 @@ impl Taste {
         self.artists.get(key).copied().unwrap_or_default()
     }
 
-    /// False for a song marked "Not for me", by a blocked artist, or skipped lately.
+    /// False for a song marked "Not for me", by a blocked artist, or skipped again and again lately.
     fn wants(&self, track: &Track) -> bool {
         !self.disliked.contains(&track.id)
             && !track.artists.iter().any(|a| self.blocked_artists.contains(&self.key_of(Some(a))))
@@ -118,7 +143,7 @@ pub fn build_taste<'a>(
             SignalKind::Dislike => {
                 taste.disliked.insert(s.track_id.clone());
             }
-            SignalKind::Ended | SignalKind::Play | SignalKind::Skip => {
+            SignalKind::Ended | SignalKind::Play(_) | SignalKind::Skip | SignalKind::RunSkip => {
                 let last = taste.last_played.entry(s.track_id.clone()).or_default();
                 *last = s.at.max(*last);
             }
@@ -154,6 +179,20 @@ pub fn build_taste<'a>(
 pub struct Candidate {
     pub track: Track,
     pub seed: String,
+    /// How strongly the source offered it: 1 for the first song of a list that counts in full.
+    pub points: f64,
+}
+
+/// The last song of a source's list gets about this share of the first one's points.
+const LAST_SHARE: f64 = 0.5;
+
+/// A source's list as candidates. Its order counts: YouTube puts its best guesses first. `weight` is
+/// how much the whole list counts.
+pub fn offers(seed: &str, songs: Vec<Track>, weight: f64) -> Vec<Candidate> {
+    let count = songs.len() as f64;
+    let points = |place: usize| weight * (1.0 - (1.0 - LAST_SHARE) * place as f64 / count);
+    let offer = |(place, track)| Candidate { track, seed: seed.to_owned(), points: points(place) };
+    songs.into_iter().enumerate().map(offer).collect()
 }
 
 pub struct RankOptions {
@@ -171,7 +210,7 @@ fn lift(score: f64) -> f64 {
     score.abs().ln_1p().copysign(score)
 }
 
-/// Rank candidates for the owner. A song offered by several seeds collects a point from each, more
+/// Rank candidates for the owner. A song offered by several seeds collects points from each, more
 /// when the owner likes the seed; the owner's feelings about the song and its artist add or take
 /// away. Then: unwanted songs and those played in the last day go, each artist gets at most
 /// `per_artist` songs, and about NEW_SHARE of the list goes to new artists, spread through it.
@@ -184,11 +223,12 @@ pub fn rank(taste: &Taste, candidates: Vec<Candidate>, options: &RankOptions) ->
     }
     let mut scored: Vec<Scored> = Vec::new();
     let mut places: HashMap<TrackId, usize> = HashMap::new();
-    for Candidate { track, seed } in candidates {
+    for Candidate { track, seed, points } in candidates {
         let seed_lift = lift(taste.of_artist(&artist_key(&seed))).max(0.0);
+        let offer = points * (1.0 + seed_lift);
         if let Some(place) = places.get(&track.id) {
             let found = &mut scored[*place];
-            found.score += 1.0 + seed_lift;
+            found.score += offer;
             if seed_lift > found.seed_lift {
                 found.seed = seed;
                 found.seed_lift = seed_lift;
@@ -198,7 +238,7 @@ pub fn rank(taste: &Taste, candidates: Vec<Candidate>, options: &RankOptions) ->
         let own = lift(taste.of_track(&track.id));
         let artist = lift(taste.of_artist(&taste.key_of(track.artists.first())));
         places.insert(track.id.clone(), scored.len());
-        scored.push(Scored { track, seed, score: 1.0 + seed_lift + own + artist, seed_lift });
+        scored.push(Scored { track, seed, score: offer + own + artist, seed_lift });
     }
     scored.sort_by(|a, b| b.score.total_cmp(&a.score));
 
@@ -278,7 +318,7 @@ mod tests {
         Signal { track_id: &track.id, artists: &track.artists, kind, at: NOW - days_ago * DAY_MS }
     }
     fn offered(track: Track, seed: &str) -> Candidate {
-        Candidate { track, seed: seed.into() }
+        Candidate { track, seed: seed.into(), points: 1.0 }
     }
     fn ranked(taste: &Taste, candidates: Vec<Candidate>, limit: usize) -> Vec<(String, String)> {
         let options = RankOptions { now: NOW, limit, per_artist: 2 };
@@ -306,6 +346,7 @@ mod tests {
             [
                 signal(&disliked, SignalKind::Dislike, 0),
                 signal(&skipped, SignalKind::Skip, 5),
+                signal(&skipped, SignalKind::Skip, 4),
                 signal(&today, SignalKind::Ended, 0),
                 signal(&old, SignalKind::Ended, 3),
             ],
@@ -347,6 +388,75 @@ mod tests {
         assert_eq!(list, [("Mock Song 1".into(), "You picked Mock".into())]);
         let more = ranked(&taste, vec![offered(song(1, "Mock"), "模擬 - Mock")], 9);
         assert_eq!(more[0].1, "More from Mock");
+    }
+
+    #[test]
+    fn a_partial_listen_counts_more_the_closer_it_came_to_the_end() {
+        let weight = |ms, ended, long| play_signal(ms, ended, long).weight();
+        assert_eq!(play_signal(29_999, false, 200_000), SignalKind::Skip);
+        assert_eq!(weight(40_000, false, 200_000), 0.0);
+        assert_eq!(weight(100_000, false, 200_000), 0.0);
+        assert!((weight(180_000, false, 200_000) - 0.8).abs() < 1e-9);
+        assert_eq!(weight(180_000, true, 200_000), 1.0);
+        // Parts heard twice, and a length nobody knows.
+        assert_eq!(weight(500_000, false, 200_000), 1.0);
+        assert_eq!(weight(500_000, false, 0), 0.0);
+    }
+
+    #[test]
+    fn one_skip_lowers_a_song_and_two_leave_it_out() {
+        let (once, twice, new) = (song(1, "A"), song(2, "B"), song(3, "C"));
+        let skips = [(&once, 5), (&twice, 5), (&twice, 4)];
+        let taste = build_taste(skips.map(|(t, days)| signal(t, SignalKind::Skip, days)), NOW, &[]);
+        let all = [&once, &twice, &new].map(|t| offered(t.clone(), "S")).to_vec();
+        let titles: Vec<_> = ranked(&taste, all, 9).into_iter().map(|(title, _)| title).collect();
+        assert_eq!(titles, ["Mock Song 3", "Mock Song 1"]);
+    }
+
+    #[test]
+    fn three_quick_skips_in_a_row_are_a_run() {
+        use SignalKind::{Ended, RunSkip, Skip};
+        let minute = 60_000;
+        let kinds = |plays: &[(i64, SignalKind)]| {
+            let mut plays: Vec<_> =
+                plays.iter().map(|(at, kind)| (song(1, "A").id, at * minute, *kind)).collect();
+            soften_runs(&mut plays);
+            plays.into_iter().map(|(_, _, kind)| kind).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kinds(&[(0, Ended), (4, Skip), (5, Skip), (6, Skip), (7, Ended)]),
+            [Ended, RunSkip, RunSkip, RunSkip, Ended]
+        );
+        assert_eq!(kinds(&[(0, Skip), (1, Skip)]), [Skip, Skip]);
+        assert_eq!(
+            kinds(&[(0, Skip), (1, Skip), (2, Ended), (6, Skip)]),
+            [Skip, Skip, Ended, Skip]
+        );
+        assert_eq!(kinds(&[(0, Skip), (1, Skip), (60, Skip)]), [Skip, Skip, Skip]);
+        assert_eq!(kinds(&[]), []);
+    }
+
+    #[test]
+    fn a_sources_order_counts_but_the_owners_taste_counts_more() {
+        let points: Vec<_> = offers("S", (1..=4).map(|n| song(n, "A")).collect(), 1.0)
+            .iter()
+            .map(|c| c.points)
+            .collect();
+        assert_eq!(points, [1.0, 0.875, 0.75, 0.625]);
+        assert!(offers("S", vec![], 1.0).is_empty());
+        // The top of one list beats the end of another, whichever came in first.
+        let mut two = offers("S", vec![song(1, "A"), song(2, "B")], 1.0);
+        two.extend(offers("T", vec![song(3, "C")], 1.0));
+        let titles = |list: Vec<(String, String)>| -> Vec<String> {
+            list.into_iter().map(|(title, _)| title).collect()
+        };
+        assert_eq!(
+            titles(ranked(&Taste::default(), two.clone(), 9)),
+            ["Mock Song 1", "Mock Song 3", "Mock Song 2"]
+        );
+        let liked = song(9, "B");
+        let taste = build_taste([signal(&liked, SignalKind::Like, 0)], NOW, &[]);
+        assert_eq!(titles(ranked(&taste, two, 9))[0], "Mock Song 2");
     }
 
     #[test]
