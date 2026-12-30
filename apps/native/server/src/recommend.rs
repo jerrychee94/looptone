@@ -1,7 +1,7 @@
 //! Suggestions and radios. The owner's signals come from the plays and feedback tables, candidates
 //! from YouTube Music, and rank.rs puts them in order.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use futures_util::future::join_all;
@@ -23,10 +23,10 @@ use crate::types::{Named, SavedTrack, Suggestion, Track, TrackId, VideoId};
 const SUGGESTIONS: usize = 20;
 const RADIO_SIZE: usize = 25;
 const LIST_SEEDS: usize = 4;
-/// Autoplay also follows this many songs finished before the current one, this lately.
+/// This many songs finished before the current one, this lately, reorder what autoplay plays.
 const SESSION_SEEDS: usize = 3;
 const SESSION_MS: i64 = 2 * 60 * 60 * 1000;
-/// What an earlier song leads to counts this much. The current song's list counts in full.
+/// A song that an earlier song leads to as well gains this much. The current song's list counts in full.
 const SESSION_WEIGHT: f64 = 0.5;
 
 pub struct Recommender {
@@ -152,9 +152,12 @@ impl Recommender {
             return Ok(Vec::new());
         };
         let mut songs = led_by(&seed, next?, 1.0);
-        // An earlier song without an answer doesn't matter.
+        // Earlier songs only reorder this song's list. With songs of their own, a loved artist would
+        // keep coming after the owner moved on to another kind of music. One without an answer
+        // doesn't matter.
+        let offered: HashSet<TrackId> = songs.iter().map(|song| song.track.id.clone()).collect();
         songs.extend(earlier.into_iter().flatten().flatten());
-        songs.retain(|song| song.track.id != current);
+        songs.retain(|song| song.track.id != current && offered.contains(&song.track.id));
         let options = RankOptions { now, limit: SUGGESTIONS, per_artist: 2 };
         Ok(rank(&self.listening(now)?, songs, &options))
     }
@@ -260,11 +263,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn suggestions_follow_the_songs_finished_just_before_too() {
+    async fn songs_finished_just_before_reorder_the_suggestions() {
         let (recommender, youtube) = setup().await;
         let current = song(1, "A");
         next(&youtube, &current, &[song(10, "X"), song(11, "Y")]);
-        // Both finished songs lead to 11 and 12, and one leads back to the current song.
+        // Both finished songs lead to 11 too, and to 12, which the current song does not.
         next(&youtube, &song(2, "B"), &[song(11, "Y"), song(12, "Z"), current.clone()]);
         next(&youtube, &song(3, "C"), &[song(11, "Y"), song(12, "Z")]);
         played(&recommender, &song(2, "B"), 4, 200_000, true);
@@ -280,7 +283,18 @@ mod tests {
         }
         recommender.db.write(|c| dislike(c, &song(7, "E"), now_ms())).unwrap();
         let found = recommender.suggestions(&id(1).video().unwrap()).await.unwrap();
-        assert_eq!(ids(&found), [id(11), id(12), id(10)]);
+        assert_eq!(ids(&found), [id(11), id(10)]);
+    }
+
+    #[tokio::test]
+    async fn another_kind_of_song_is_not_followed_by_more_of_the_last_kind() {
+        let (recommender, youtube) = setup().await;
+        next(&youtube, &song(1, "A"), &[song(10, "X"), song(11, "Y")]);
+        next(&youtube, &song(2, "B"), &[song(12, "Z"), song(13, "W")]);
+        recommender.db.write(|c| like(c, &song(2, "B"), None)).unwrap();
+        played(&recommender, &song(2, "B"), 4, 200_000, true);
+        let found = recommender.suggestions(&id(1).video().unwrap()).await.unwrap();
+        assert_eq!(ids(&found), [id(10), id(11)]);
     }
 
     #[test]
