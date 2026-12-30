@@ -407,7 +407,7 @@ mod tests {
         };
         let url = format!("{}/model", serve(Router::new().route("/model", get(model))).await);
         let folder = TempFolder::new();
-        let sha256 = format!("{:x}", Sha256::digest(expected));
+        let sha256 = crate::fetch::hex(&Sha256::digest(expected));
         let model = Model { url, sha256 };
         let models = Each { all: model.clone(), lead: model };
         let karaoke =
