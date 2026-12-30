@@ -154,8 +154,12 @@ impl Youtube {
             request = request.header("x-goog-visitor-id", id);
         }
         let answer = request.send().await.map_err(unreachable)?;
+        let status = answer.status().as_u16();
+        if matches!(status, 403 | 429) {
+            return Err(Error::TurnedAway(format!("YouTube answered {status}")));
+        }
         if !answer.status().is_success() {
-            return Err(Error::failed(format!("YouTube answered {}", answer.status().as_u16())));
+            return Err(Error::failed(format!("YouTube answered {status}")));
         }
         let page: Value = serde_json::from_slice(&answer.bytes().await.map_err(unreachable)?)?;
         if let Some(id) = pages::visitor(&page) {
