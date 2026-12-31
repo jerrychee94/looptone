@@ -1,15 +1,20 @@
 // The Looptone app: a window that shows the UI of a Looptone server, which is a part of the app
-// (apps/native/server). What only Android needs is in the plugin in apps/native/plugin.
+// (apps/native/server). What only Android needs is in the plugin in apps/native/plugin, and what only the iPhone
+// needs is in ios.rs.
 
+#[cfg(target_os = "ios")]
+mod ios;
 #[cfg(desktop)]
 mod updates;
 
+#[cfg(target_os = "ios")]
+use ios::config;
 #[cfg(desktop)]
 use looptone_server::{Config, Program, Source};
 use tauri::{
     async_runtime, AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
-#[cfg(mobile)]
+#[cfg(target_os = "android")]
 use tauri_plugin_looptone::{config, plugin};
 #[cfg(desktop)]
 use {
@@ -37,8 +42,10 @@ pub fn run() {
             updates::ready_update,
             updates::restart_to_update
         ]);
-    #[cfg(mobile)]
+    #[cfg(target_os = "android")]
     let builder = builder.plugin(plugin());
+    #[cfg(target_os = "ios")]
+    ios::play_when_locked();
     builder
         .setup(|app| {
             let port = std::env::var("LOOPTONE_PORT")
@@ -105,7 +112,8 @@ fn show(app: &AppHandle, page: Url) -> tauri::Result<()> {
     }
 }
 
-/// A phone's main window opens on `page` itself (tauri.android.conf.json makes none before it).
+/// A phone's main window opens on `page` itself (tauri.android.conf.json and tauri.ios.conf.json make
+/// none before it).
 /// Android loads a window's first page late, so one shown until the server is ready could replace
 /// the server's page and stay. The Back button could return to it too. The phone
 /// keeps its splash screen until `page` says that it shows (Splash.kt).

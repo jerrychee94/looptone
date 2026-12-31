@@ -6,6 +6,10 @@
 // where the plugin's Android library takes it from (plugin/android/prebuilt), makes
 // src-tauri/gen/android and builds an APK for arm64 phones. Needs the Android SDK, NDK and a JDK
 // (README.md).
+//
+// iPhone: `node scripts/tauri.ts ios [tauri ios build args]`. Builds the UI, makes
+// src-tauri/gen/apple and builds the app. Needs a Mac with Xcode, XcodeGen and CocoaPods, and the
+// owner's Apple team in APPLE_DEVELOPMENT_TEAM (README.md).
 import { execSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
@@ -21,8 +25,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const [mode, ...tauriArgs] = process.argv.slice(2);
-if (mode !== "dev" && mode !== "build" && mode !== "android") {
-  console.error("usage: node scripts/tauri.ts dev|build|android [tauri args]");
+if (mode !== "dev" && mode !== "build" && mode !== "android" && mode !== "ios") {
+  console.error("usage: node scripts/tauri.ts dev|build|android|ios [tauri args]");
   process.exit(1);
 }
 
@@ -112,5 +116,18 @@ function nameApk(dir: string): void {
   }
 }
 
+function buildIos(): void {
+  buildUi();
+  // Tauri's Xcode project is made on each machine, like the Android one.
+  const gen = join(appDir, "src-tauri/gen/apple");
+  if (!existsSync(gen)) tauri("ios", "init", "--ci", "--skip-targets-install");
+  // Looptone's app icon in place of the Tauri icon init puts there.
+  cpSync(join(appDir, "src-tauri/icons/ios"), join(gen, "Assets.xcassets/AppIcon.appiconset"), {
+    recursive: true,
+  });
+  tauri("ios", "build", "--ci", ...tauriArgs);
+}
+
 if (mode === "android") buildAndroid();
+else if (mode === "ios") buildIos();
 else buildDesktop(mode);

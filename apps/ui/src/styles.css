@@ -1219,6 +1219,9 @@ p {
 .welcome {
   min-height: 100vh;
   padding: 32px;
+  /* Clear of a phone's clock and home bar. */
+  padding-top: calc(32px + env(safe-area-inset-top));
+  padding-bottom: calc(32px + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
 }

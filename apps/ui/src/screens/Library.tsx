@@ -25,7 +25,7 @@ import {
   shelfName,
 } from "../library/arrange";
 import { useLibrary } from "../library/useLibrary";
-import { inAndroidApp } from "../platform";
+import { inPhoneApp } from "../platform";
 import { usePaused } from "../player/nowPlaying";
 import type { Notify, Player } from "../player/usePlayer";
 import { useNavigation } from "../route";
@@ -126,7 +126,7 @@ export function LibraryScreen({ player, notify }: Props) {
           <DownloadIcon />
           Downloaded
         </button>
-        {!inAndroidApp && (
+        {!inPhoneApp && (
           <button
             type="button"
             className="chip-btn"

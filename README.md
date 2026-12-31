@@ -127,9 +127,9 @@ The code is in four parts:
   cover pictures, which load straight from YouTube.
 - **Server** (`apps/native/server`): written in Rust, so it starts at once and takes little memory.
   It listens on `127.0.0.1` unless told otherwise, so nothing else on your network can reach it. It keeps your
-  library in SQLite and serves the UI. The Windows, Mac and Android apps have it built in; for the
+  library in SQLite and serves the UI. The Windows, Mac, Android and iPhone apps have it built in; for the
   browser version it runs on its own.
-- **Apps** (`apps/native`): one Tauri project for the Windows, Mac and Android apps. Each starts the server and opens the UI.
+- **Apps** (`apps/native`): one Tauri project for the Windows, Mac, Android and iPhone apps. Each starts the server and opens the UI.
 - **Shared logic** (`packages/core`): types, the queue, YouTube links and the vocal remover's audio
   maths, used by the UI and the landing site.
 
@@ -215,7 +215,7 @@ Bug reports, ideas and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIB
 
 ## Status
 
-Early: version 0.3.1. There are apps for Windows, Macs with Apple silicon, and arm64 Android phones.
+Early: version 0.3.1. There are apps for Windows, Macs with Apple silicon, and arm64 Android phones. An iPhone app can be built from source ([how](apps/native/README.md#iphone)).
 
 ## Disclaimer
 
