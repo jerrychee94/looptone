@@ -2,7 +2,7 @@ import type { YtDlpStatus } from "@looptone/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { updateYtDlp } from "../api";
-import { restartToUpdate } from "../platform";
+import { inIphoneApp, restartToUpdate } from "../platform";
 import { queries } from "../queries";
 
 /** Settings › About: the version, where the library lives, yt-dlp, and the license. */
@@ -36,7 +36,7 @@ export function AboutSettings() {
           <span className="hint">Your likes, playlists, history and downloads are kept here.</span>
         </span>
       </div>
-      <YtDlpRow />
+      {!inIphoneApp && <YtDlpRow />}
       <div className="settings-row">
         <span className="track-text">
           <span className="sound-label">License</span>

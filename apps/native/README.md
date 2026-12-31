@@ -1,6 +1,6 @@
 # Looptone apps
 
-One Tauri 2 project builds the Windows, Mac and Android apps. The server is a part of the app:
+One Tauri 2 project builds the Windows, Mac, Android and iPhone apps. The server is a part of the app:
 `server/`, a Rust library that the app runs in its own process on `127.0.0.1:4517`, then loads the
 UI from. The page and `/stream` share one origin, so Web Audio works (Phase 0, spike 2). Quitting
 the app stops the server. On Windows a job object also stops any yt-dlp it started, even if the app
@@ -105,6 +105,41 @@ build). It needs the Android SDK, the NDK (`NDK_HOME`) and a JDK. The APK is
 - Signing: Gradle's `android.injected.signing.*` properties name the key, as
   `.github/workflows/android.yml` does. Without them the APK is unsigned (release) or signed with
   a debug key.
+
+## iPhone
+
+For your own iPhone, with a cable and a free Apple ID. It needs a Mac with Xcode, and once:
+
+```sh
+rustup target add aarch64-apple-ios
+brew install xcodegen cocoapods
+```
+
+In Xcode, sign in under Settings → Accounts. On the phone, turn on Developer Mode (Settings → Privacy
+& Security). Then, with the phone plugged in and unlocked:
+
+```sh
+APPLE_DEVELOPMENT_TEAM=<team id> pnpm ios:build --export-method debugging
+xcrun devicectl device install app --device <name> apps/native/src-tauri/gen/apple/build/arm64/Looptone.ipa
+```
+
+The team id is the "Organizational Unit" of your "Apple Development" certificate in Keychain Access. The first
+time, trust the certificate on the phone (Settings → General → VPN & Device Management). An app
+signed with a free Apple ID opens for 7 days: build and install it again to renew it, which keeps the
+library. `pnpm ios:build --target aarch64-sim --debug` builds for the simulator (that needs
+`rustup target add aarch64-apple-ios-sim`).
+
+- `src-tauri/src/ios.rs`: marks the app as a music player, so that it plays on while the phone is
+  locked, and says where its files are.
+- `server/src/listener.rs`: iOS may close the server's address while the app sleeps. This takes it
+  again.
+- There is no yt-dlp, because iOS lets no app start another program. A song that YouTube gives no
+  direct link to can't play or be downloaded. As on Android, there is no karaoke, mini player or Local
+  files.
+- `src-tauri/gen/apple`: Tauri's Xcode project, made on each machine like Android's. Delete it after
+  changing `tauri.ios.conf.json`.
+- Icon: `src-tauri/icons/ios`, the `ios` folder of the same `tauri icon` command as Android's, with
+  `--ios-color "#0F0C0C"`.
 
 ## Details
 
