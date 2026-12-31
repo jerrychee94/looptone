@@ -15,6 +15,8 @@ mod ladder;
 mod library;
 mod library_routes;
 mod link;
+#[cfg(any(target_os = "ios", test))]
+mod listener;
 mod local;
 mod lrc;
 mod lyrics;
@@ -104,7 +106,11 @@ impl Server {
         }
         self.listener.set_nonblocking(true)?;
         // Send every piece at once: a small one must not wait for the page to confirm the last.
-        let listener = tokio::net::TcpListener::from_std(self.listener)?.tap_io(|connection| {
+        #[cfg(target_os = "ios")]
+        let listener = listener::Lasting::new(self.listener)?;
+        #[cfg(not(target_os = "ios"))]
+        let listener = tokio::net::TcpListener::from_std(self.listener)?;
+        let listener = listener.tap_io(|connection| {
             let _ = connection.set_nodelay(true);
         });
         Ok(axum::serve(listener, self.router).await?)
