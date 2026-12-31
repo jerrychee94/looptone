@@ -6,3 +6,9 @@ packages:
 # Its install script only prints a warning about version numbers.
 allowBuilds:
   protobufjs: false
+
+# svgo (through Astro, for the landing site) still asks for versions with known vulnerabilities.
+# Remove these once svgo asks for css-select 7 and css-what 8.1 itself.
+overrides:
+  "svgo>css-select": ^7.0.0
+  css-what: ^8.1.0
